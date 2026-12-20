@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HoloLearn — 3D Holographic Physics & Math Renderer</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: 'Courier New', monospace; }
+        canvas { display: block; }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #0f0;
+            pointer-events: none;
+            text-shadow: 0 0 5px #0f0;
+        }
+        .hud-line { margin: 4px 0; font-size: 14px; }
+        .hud-label { color: #0a0; }
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            color: #888;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <div class="hud-line"><span class="hud-label">HOLOLEARN</span> v1.0 — 3D Holographic Renderer</div>
+        <div class="hud-line">MODE: <span id="mode-display">Orbital Mechanics</span></div>
+        <div class="hud-line">FPS: <span id="fps-display">60</span></div>
+        <div class="hud-line">OBJECTS: <span id="obj-count">1</span></div>
+        <div class="hud-line">RENDER: Pepper's Ghost 4-Panel</div>
+    </div>
+    <div id="controls">
+        1: Orbital Mechanics &nbsp;|&nbsp; 2: Wave Interference &nbsp;|&nbsp; 3: DNA Helix &nbsp;|&nbsp; 4: Lorentz Attractor<br>
+        Place 4-face acrylic pyramid on screen for floating 3D effect
+    </div>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- Configuration ---
+        const CONFIG = {
+            width: window.innerWidth,
+            height: window.innerHeight,
+            fov: 75,
+            near: 0.1,
+            far: 1000,
+            panelSize: 1, // Each panel is a quadrant of the screen
+        };
+
+        // --- State ---
+        let scene, camera, renderer, controls;
+        let panels = []; // Four perspective cameras for Pepper's Ghost
+        let sceneObjects = [];
+        let clock = new THREE.Clock();
+        let currentMode = 'orbital';
+        let time = 0;
+
+        // --- Modes / Demos ---
+        const demos = {
+            orbital: {
+                name: "Orbital Mechanics",
+                init: initOrbital,
+                update: updateOrbital,
+            },
+            waves: {
+                name: "Wave Interference",
+                init: initWaves,
+                update: updateWaves,
+            },
+            dna: {
+                name: "DNA Helix",
+                init: initDNA,
+                update: updateDNA,
+            },
+            lorentz: {
+                name: "Lorentz Attractor",
+                init: initLorentz,
+                update: updateLorentz,
+            },
+        };
+
+        // --- Scene Setup ---
+        function initScene() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000); // Pure black for hologram
+
+            // Main camera (used for reference)
+            camera = new THREE.PerspectiveCamera(CONFIG.fov, CONFIG.width / CONFIG.height, CONFIG.near, CONFIG.far);
+            camera.position.set(0, 0, 10);
+
+            // Four cameras for Pepper's Ghost (top-left, top-right, bottom-left, bottom-right)
+            const aspect = (CONFIG.width / 2) / (CONFIG.height / 2);
+            const positions = [
+                { x: -5, y: 5, z: 10, look: new THREE.Vector3(-5, 5, 0) },   // Front view
+                { x: 5, y: 5, z: 10, look: new THREE.Vector3(5, 5, 0) },     // Right side
+                { x: -5, y: -5, z: 10, look: new THREE.Vector3(-5, -5, 0) }, // Left side
+                { x: 0, y: 0, z: 15, look: new THREE.Vector3(0, 0, 0) },     // Back / top
+            ];
+
+            positions.forEach((pos, i) => {
+                const cam = new THREE.PerspectiveCamera(CONFIG.fov, aspect, CONFIG.near, CONFIG.far);
+                cam.position.set(pos.x, pos.y, pos.z);
+                cam.lookAt(pos.look);
+                panels.push(cam);
+            });
+
+            // Ambient light (subtle, keeps black background dominant)
+            const ambient = new THREE.AmbientLight(0x404040, 0.6);
+            scene.add(ambient);
+
+            // Point light (the "glow" source)
+            const pointLight = new THREE.PointLight(0x00ff88, 1, 100);
+            pointLight.position.set(5, 5, 5);
+            scene.add(pointLight);
+
+            // Grid helper (faint)
+            const grid = new THREE.GridHelper(20, 40, 0x00ff88, 0x001100);
+            grid.material.opacity = 0.3;
+            grid.material.transparent = true;
+            scene.add(grid);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(CONFIG.width, CONFIG.height);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setClearColor(0x000000, 1);
+            document.body.appendChild(renderer.domElement);
+
+            // Controls (for main camera reference)
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+
+            // UI elements
+            const modeEl = document.getElementById('mode-display');
+            const fpsEl = document.getElementById('fps-display');
+            const objEl = document.getElementById('obj-count');
+
+            // Mode switching
+            window.addEventListener('keydown', (e) => {
+                const keys = { '1': 'orbital', '2': 'waves', '3': 'dna', '4': 'lorentz' };
+                if (keys[e.key]) {
+                    currentMode = keys[e.key];
+                    resetDemo(modeEl, fpsEl, objEl);
+                }
+            });
+
+            // Resize handler
+            window.addEventListener('resize', () => {
+                CONFIG.width = window.innerWidth;
+                CONFIG.height = window.innerHeight;
+                const aspect = (CONFIG.width / 2) / (CONFIG.height / 2);
+                panels.forEach(cam => {
+                    cam.aspect = aspect;
+                    cam.updateProjectionMatrix();
+                });
+                camera.aspect = CONFIG.width / CONFIG.height;
+                camera.updateProjectionMatrix();
+                renderer.setSize(CONFIG.width, CONFIG.height);
+            });
+
+            function resetDemo(modeEl, fpsEl, objEl) {
+                // Clear existing objects
+                sceneObjects.forEach(obj => scene.remove(obj));
+                sceneObjects = [];
+
+                // Remove grid, lights will stay
+                const grid = scene.children.find(c => c.isGridHelper);
+                if (grid) scene.remove(grid);
+                const newGrid = new THREE.GridHelper(20, 40, 0x00ff88, 0x001100);
+                newGrid.material.opacity = 0.3;
+                newGrid.material.transparent = true;
+                scene.add(newGrid);
+
+                // Re-init demo
+                demos[currentMode].init();
+                modeEl.textContent = demos[currentMode].name;
+                objEl.textContent = sceneObjects.length;
+            }
+
+            // Animation loop
+            let lastTime = 0;
+            function animate() {
+                requestAnimationFrame(animate);
+
+                const delta = clock.getDelta();
+                time += delta;
+
+                controls.update();
+
+                // Update current demo
+                if (demos[currentMode].update) {
+                    demos[currentMode].update(delta, time);
+                }
+
+                objCountEl.textContent = sceneObjects.length;
+
+                // Render four panels for Pepper's Ghost
+                const w = CONFIG.width / 2;
+                const h = CONFIG.height / 2;
+
+                // Clear
+                renderer.setClearColor(0x000000, 1);
+                renderer.clear();
+
+                // Top-left: Front view
+                renderer.setViewport(0, h, w, h);
+                renderer.render(scene, panels[0]);
+
+                // Top-right: Right side view
+                renderer.setViewport(w, h, w, h);
+                renderer.render(scene, panels[1]);
+
+                // Bottom-left: Left side view
+                renderer.setViewport(0, 0, w, h);
+                renderer.render(scene, panels[2]);
+
+                // Bottom-right: Back view
+                renderer.setViewport(w, 0, w, h);
+                renderer.render(scene, panels[3]);
+
+                // Update FPS display
+                fpsEl.textContent = Math.round(1 / delta);
+            }
+
+            let objCountEl = document.getElementById('obj-count');
+            animate();
+        }
+
+        // --- Demo: Orbital Mechanics ---
+        let orbitObjects = [];
+        function initOrbital() {
+            // Central star
+            const starGeo = new THREE.SphereGeometry(1.2, 32, 32);
+            const starMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
+            const star = new THREE.Mesh(starGeo, starMat);
+            scene.add(star);
+            sceneObjects.push(star);
+
+            // Star glow
+            const glowGeo = new THREE.SphereGeometry(1.8, 32, 32);
+            const glowMat = new THREE.MeshBasicMaterial({ 
+                color: 0xffaa00, 
+                transparent: true, 
+                opacity: 0.3 
+            });
+            const glow = new THREE.Mesh(glowGeo, glowMat);
+            scene.add(glow);
+            sceneObjects.push(glow);
+
+            // Planets
+            const planetData = [
+                { dist: 3, size: 0.4, color: 0xff6666, speed: 0.02, name: "Mercury" },
+                { dist: 4.5, size: 0.6, color: 0x66aa66, speed: 0.015, name: "Venus" },
+                { dist: 6, size: 0.7, color: 0x6666ff, speed: 0.01, name: "Earth" },
+                { dist: 8, size: 0.5, color: 0xff6600, speed: 0.008, name: "Mars" },
+            ];
+
+            planetData.forEach((data, i) => {
+                // Orbit path
+                const orbitGeo = new THREE.RingGeometry(data.dist - 0.02, data.dist + 0.02, 64);
+                const orbitMat = new THREE.MeshBasicMaterial({ 
+                    color: 0x00ff88, 
+                    transparent: true, 
+                    opacity: 0.15,
+                    side: THREE.DoubleSide 
+                });
+                const orbit = new THREE.Mesh(orbitGeo, orbitMat);
+                orbit.rotation.x = Math.PI / 2;
+                scene.add(orbit);
+                sceneObjects.push(orbit);
+
+                // Planet
+                const geo = new THREE.SphereGeometry(data.size, 24, 24);
+                const mat = new THREE.MeshStandardMaterial({ color: data.color });
+                const planet = new THREE.Mesh(geo, mat);
+                
+                // Moon for Earth
+                if (data.name === "Earth") {
+                    const moonGeo = new THREE.SphereGeometry(0.15, 16, 16);
+                    const moonMat = new THREE.MeshStandardMaterial({ color: 0xcccccc });
+                    const moon = new THREE.Mesh(moonGeo, moonMat);
+                    planet.add(moon);
+                    sceneObjects.push(moon);
+                    
+                    const moonOrbit = { angle: 0, dist: 1.2, speed: 0.05 };
+                    planet.userData = { moon, moonOrbit };
+                }
+
+                scene.add(planet);
+                sceneObjects.push(planet);
+
+                orbitObjects.push({
+                    mesh: planet,
+                    angle: Math.random() * Math.PI * 2,
+                    dist: data.dist,
+                    speed: data.speed,
+                    size: data.size,
+                });
+            }
+        }
+
+        function updateOrbital(delta, time) {
+            orbitObjects.forEach(obj => {
+                obj.angle += obj.speed * delta;
+                const x = Math.cos(obj.angle) * obj.dist;
+                const z = Math.sin(obj.angle) * obj.dist;
+                obj.mesh.position.set(x, 0, z);
+                obj.mesh.rotation.y += 0.02;
+
+                if (obj.mesh.userData.moon) {
+                    const mu = obj.mesh.userData.moonOrbit;
+                    mu.angle += mu.speed * delta;
+                    const mx = Math.cos(mu.angle) * mu.dist;
+                    const mz = Math.sin(mu.angle) * mu.dist;
+                    obj.mesh.userData.moon.position.set(mx, 0, mz);
+                }
+            });
+        }
+
+        // --- Demo: Wave Interference ---
+        let wavePoints = [];
+        function initWaves() {
+            const geometry = new THREE.PlaneGeometry(16, 16, 64, 64);
+            geometry.rotateX(-Math.PI / 2);
+            
+            const material = new THREE.MeshStandardMaterial({ 
+                color: 0x00ff88,
+                wireframe: true,
+                transparent: true,
+                opacity: 0.6
+            });
+            const wave = new THREE.Mesh(geometry, material);
+            scene.add(wave);
+            sceneObjects.push(wave);
+
+            // Two sources
+            const source1 = new THREE.Mesh(
+                new THREE.SphereGeometry(0.2, 16, 16),
+                new THREE.MeshBasicMaterial({ color: 0xff0000 })
+            );
+            source1.position.set(-3, 0.1, 0);
+            scene.add(source1);
+            sceneObjects.push(source1);
+
+            const source2 = new THREE.Mesh(
+                new THREE.SphereGeometry(0.2, 16, 16),
+                new THREE.MeshBasicMaterial({ color: 0x0000ff })
+            );
+            source2.position.set(3, 0.1, 0);
+            scene.add(source2);
+            sceneObjects.push(source2);
+
+            // Store vertices for animation
+            wavePoints = geometry.attributes.position.array;
+        }
+
+        function updateWaves(delta, time) {
+            const count = wavePoints.length / 3;
+            for (let i = 0; i < count; i++) {
+                const x = wavePoints[i * 3];
+                const z = wavePoints[i * 3 + 2];
+                
+                // Two interfering waves
+                const d1 = Math.sqrt(Math.pow(x + 3, 2) + Math.pow(z, 2));
+                const d2 = Math.sqrt(Math.pow(x - 3, 2) + Math.pow(z, 2));
+                
+                const y = Math.sin(d1 * 2 - time * 4) * 0.3 + 
+                          Math.sin(d2 * 2 - time * 4) * 0.3;
+                
+                wavePoints[i * 3 + 1] = y;
+            }
+            
+            sceneObjects[0].geometry.attributes.position.needsUpdate = true;
+            sceneObjects[0].geometry.computeVertexNormals();
+        }
+
+        // --- Demo: DNA Helix ---
+        let dnaStrands = [];
+        function initDNA() {
+            const helixCount = 2;
+            for (let h = 0; h < helixCount; h++) {
+                const points = [];
+                const turns = 10;
+                const segments = 200;
+                
+                for (let i = 0; i <= segments; i++) {
+                    const t = (i / segments) * turns * Math.PI * 2;
+                    const r = 1.5;
+                    const phase = h === 0 ? 0 : Math.PI;
+                    points.push(
+                        new THREE.Vector3(
+                            Math.cos(t + phase) * r,
+                            (i / segments - 0.5) * 6,
+                            Math.sin(t + phase) * r
+                        )
+                    );
+                }
+                
+                const curve = new THREE.CatmullRomCurve3(points);
+                const tubeGeo = new THREE.TubeGeometry(curve, segments, 0.15, 16, false);
+                const tubeMat = new THREE.MeshStandardMaterial({ 
+                    color: h === 0 ? 0xff0066 : 0x00ccff,
+                    emissive: h === 0 ? 0x330022 : 0x003366
+                });
+                const strand = new THREE.Mesh(tubeGeo, tubeMat);
+                scene.add(strand);
+                sceneObjects.push(strand);
+
+                // Base pairs connecting strands
+                if (h === 0) {
+                    const otherPoints = [];
+                    for (let i = 0; i <= segments; i++) {
+                        const t = (i / segments) * turns * Math.PI * 2;
+                        const r = 1.5;
+                        otherPoints.push(
+                            new THREE.Vector3(
+                                Math.cos(t + Math.PI) * r,
+                                (i / segments - 0.5) * 6,
+                                Math.sin(t + Math.PI) * r
+                            )
+                        );
+                    }
+                    const otherCurve = new THREE.CatmullRomCurve3(otherPoints);
+                    
+                    for (let i = 0; i < segments; i += 5) {
+                        const p1 = curve.getPointAt(i / segments);
+                        const p2 = otherCurve.getPointAt(i / segments);
+                        
+                        const lineGeo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+                        const lineMat = new THREE.LineBasicMaterial({ 
+                            color: 0x00ff88, 
+                            transparent: true, 
+                            opacity: 0.5 
+                        });
+                        const pair = new THREE.Line(lineGeo, lineMat);
+                        scene.add(pair);
+                        sceneObjects.push(pair);
+                    }
+                }
+            }
+        }
+
+        function updateDNA(delta, time) {
+            sceneObjects.slice(0, 2).forEach((strand, i) => {
+                strand.rotation.y += 0.005 * delta * 60;
+                strand.rotation.z += 0.002 * delta * 60;
+            });
+        }
+
+        // --- Demo: Lorentz Attractor ---
+        let lorentzPoints = [];
+        let lorentzLine = null;
+        let lorentzState = { x: 0.1, y: 0, z: 0 };
+        const sigma = 10;
+        const rho = 28;
+        const beta = 8 / 3;
+        const dt = 0.01;
+
+        function initLorentz() {
+            const geometry = new THREE.BufferGeometry();
+            const positions = [];
+            const colors = [];
+            const maxPoints = 10000;
+
+            for (let i = 0; i < maxPoints; i++) {
+                // Lorenz equations
+                const dx = sigma * (lorentzState.y - lorentzState.x) * dt;
+                const dy = (lorentzState.x * (rho - lorentzState.z) - lorentzState.y) * dt;
+                const dz = (lorentzState.x * lorentzState.y - beta * lorentzState.z) * dt;
+                
+                lorentzState.x += dx;
+                lorentzState.y += dy;
+                lorentzState.z += dz;
+
+                positions.push(lorentzState.x / 50, lorentzState.y / 50, lorentzState.z / 50);
+                
+                const c = new THREE.Color().setHSL((i / maxPoints) * 0.6 + 0.2, 1, 0.5);
+                colors.push(c.r, c.g, c.b);
+            }
+
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+            const material = new THREE.LineBasicMaterial({ 
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.8
+            });
+            lorentzLine = new THREE.Line(geometry, material);
+            scene.add(lorentzLine);
+            sceneObjects.push(lorentzLine);
+        }
+
+        function updateLorentz(delta, time) {
+            // Slowly rotate the attractor
+            sceneObjects[0].rotation.y += 0.002 * delta * 60;
+        }
+
+        // Start
+        initScene();
+
+    </script>
+</body>
+</html>
